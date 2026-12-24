@@ -10,7 +10,13 @@ prompt, sampler, seed, model and LoRAs are read from the workflow.
 
 ## Install
 
-Put this folder into `ComfyUI/custom_nodes` and restart ComfyUI. No extra Python packages, no other node pack.
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/korodexios/ComfyUI-KDX-Image-Saver.git
+# restart ComfyUI
+```
+
+No extra Python packages, no other node pack.
 
 ## First use
 
@@ -47,10 +53,14 @@ To see inside the node what was written: right-click it > **Show info in the nod
 | `format` | Good for |
 |---|---|
 | **PNG 8-bit** | the usual choice, exact pixels |
-| **PNG 16-bit** | later editing of brightness and colour; about three times larger |
+| **PNG 16-bit** | later editing of brightness and colour; about three times larger. Used only when the image has more than 8 bits |
 | **WebP** | small files; keeps the workflow |
 | **WebP lossless** | exact pixels, smaller than PNG |
 | **JPEG** | sharing; cannot hold the workflow or transparency |
+
+`PNG 16-bit` is an upper limit: the node looks at the values of every image. If they are all plain 8-bit steps, for example a
+loaded picture, 16 bits would only make the file larger, so 8 are saved. An 8-bit picture that was resized or edited in the
+workflow has finer values again and counts as more than 8. `bits` in `info_json` and the info box say what was used.
 
 ## File names
 
@@ -77,6 +87,7 @@ The output `info_json`, and with `save_json` a file next to the image, has every
   "sampler": "euler", "scheduler": "simple", "steps": 9, "cfg": 1.0, "seed": 42,
   "width": 1024, "height": 1024, "positive": "…", "negative": "",
   "details": {"model_1": {"sha256": "…", "civitai_hash": "…"}},
+  "bits": 8,
   "images": ["2026-12-24/z_image_turbo_bf16_42_00001.png"]
 }
 ```

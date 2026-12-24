@@ -15,12 +15,20 @@ _USER_COMMENT, _EXIF_IFD, _MAKE, _MODEL = 0x9286, 0x8769, 0x010F, 0x0110
 _JPEG_EXIF_MAX = 65000
 
 
-def _levels(image: np.ndarray, top: int, dtype) -> np.ndarray:
+def _clean(image) -> np.ndarray:
     a = np.nan_to_num(np.asarray(image, dtype=np.float32), nan=0.0, posinf=1.0, neginf=0.0)
-    if a.ndim == 2:
-        a = a[..., None]
-    # 8 bits like ComfyUI's own Save Image (cut off), 16 bits rounded
-    return (np.clip(a, 0, 1) * top + (0.5 if top > 255 else 0)).astype(dtype)
+    return np.clip(a[..., None] if a.ndim == 2 else a, 0, 1)
+
+
+def only_8_bits(a: np.ndarray) -> bool:
+    """True when every value is one of the 256 steps of an 8-bit image: 16 bits would store nothing more."""
+    x = a * 255
+    return bool(np.abs(x - np.rint(x)).max(initial=0) < 1e-3)
+
+
+def _levels(a: np.ndarray, top: int, exact: bool) -> np.ndarray:
+    # real 8-bit steps and 16 bits are rounded; other values are cut off like in ComfyUI's own Save Image
+    return (a * top + (0.5 if top > 255 or exact else 0)).astype(np.uint16 if top > 255 else np.uint8)
 
 
 def _chunk(kind: bytes, data: bytes) -> bytes:
@@ -72,18 +80,21 @@ def _exif(parameters: str | None, graph: dict[str, str]) -> bytes:
 
 
 def encode(image, fmt: str, quality: int = 95, parameters: str | None = None, graph: dict | None = None):
-    """``(file bytes, notes)``. ``image``: H x W x C floats 0..1. ``graph``: ``{"prompt": …, "workflow": …, …}``."""
+    """``(file bytes, notes, bits per colour)``. ``image``: H x W x C floats 0..1. ``graph``: ``{"prompt": …,
+    "workflow": …, …}``. ``PNG 16-bit`` is the most that is written: an image with only 8 bits is saved with 8."""
     if fmt not in FORMATS:
         raise ValueError(f"KDX Save Image: format must be one of {', '.join(FORMATS)}")
     notes: list[str] = []
     texts = {k: v if isinstance(v, str) else json.dumps(v) for k, v in (graph or {}).items()}
+    image = _clean(image)
+    exact = only_8_bits(image)
     if FORMATS[fmt] == "png":
-        deep = fmt == "PNG 16-bit"
-        levels = _levels(image, 65535, np.uint16) if deep else _levels(image, 255, np.uint8)
+        bits = 16 if fmt == "PNG 16-bit" and not exact else 8
+        levels = _levels(image, 2**bits - 1, exact)
         if levels.shape[2] == 2:
             levels = levels[..., [0, 0, 0, 1]]
-        return png(levels, {**({"parameters": parameters} if parameters else {}), **texts}), notes
-    levels = _levels(image, 255, np.uint8)
+        return png(levels, {**({"parameters": parameters} if parameters else {}), **texts}), notes, bits
+    levels = _levels(image, 255, exact)
     if levels.shape[2] == 1:
         levels = levels.repeat(3, axis=2)
     elif levels.shape[2] == 2:
@@ -92,7 +103,7 @@ def encode(image, fmt: str, quality: int = 95, parameters: str | None = None, gr
     buf = io.BytesIO()
     if FORMATS[fmt] == "webp":
         img.save(buf, "WEBP", quality=quality, lossless=fmt == "WebP lossless", exif=_exif(parameters, texts))
-        return buf.getvalue(), notes
+        return buf.getvalue(), notes, 8
     if img.mode == "RGBA":
         white = Image.new("RGB", img.size, (255, 255, 255))
         white.paste(img, mask=img.getchannel("A"))
@@ -105,4 +116,4 @@ def encode(image, fmt: str, quality: int = 95, parameters: str | None = None, gr
         exif = b""
         notes.append("the prompt is too long for JPEG: saved without it")
     img.save(buf, "JPEG", quality=quality, subsampling=0, **({"exif": exif} if exif else {}))
-    return buf.getvalue(), notes
+    return buf.getvalue(), notes, 8

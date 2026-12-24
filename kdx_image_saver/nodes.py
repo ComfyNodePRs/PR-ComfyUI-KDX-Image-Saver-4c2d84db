@@ -194,7 +194,8 @@ class KDX_Save_Image:
                     list(writer.FORMATS),
                     {
                         "tooltip": "PNG 8-bit: the usual one. PNG 16-bit: keeps finer shades for later editing, "
-                        "about three times larger. WebP: small. JPEG cannot hold the workflow."
+                        "about three times larger; an image that has only 8 bits is saved "
+                        "with 8. WebP: small. JPEG cannot hold the workflow."
                     },
                 ),
                 "quality": ("INT", {"default": 95, "min": 1, "max": 100, "tooltip": "Only WebP and JPEG"}),
@@ -304,10 +305,10 @@ class KDX_Save_Image:
         folder, base, counter, subfolder, _ = folder_paths.get_save_image_path(
             path.replace("%", "_"), folder_paths.get_output_directory(), size[0], size[1]
         )
-        saved = []
+        saved, depths = [], []
         ext = writer.FORMATS[format]
         for image in images:
-            raw, more = writer.encode(image.cpu().numpy(), format, quality, text, kept)
+            raw, more, bits = writer.encode(image.cpu().numpy(), format, quality, text, kept)
             notes += [n for n in more if n not in notes]
             while os.path.exists(os.path.join(folder, f"{base}_{counter:05}.{ext}")):
                 counter += 1
@@ -315,16 +316,18 @@ class KDX_Save_Image:
             with open(os.path.join(folder, name), "xb") as f:
                 f.write(raw)
             saved.append({"filename": name, "subfolder": subfolder, "type": "output"})
+            depths.append(bits)
             counter += 1
         data["images"] = ["/".join(p for p in (s["subfolder"].replace("\\", "/"), s["filename"]) if p) for s in saved]
+        data["bits"] = max(depths, default=8)
         if save_json:
-            for s, rel in zip(saved, data["images"], strict=True):
+            for s, rel, bits in zip(saved, data["images"], depths, strict=True):
                 with open(
                     os.path.join(folder, os.path.splitext(s["filename"])[0] + ".json"), "w", encoding="utf-8"
                 ) as f:
-                    json.dump({**data, "images": [rel]}, f, ensure_ascii=False, indent=2)
+                    json.dump({**data, "images": [rel], "bits": bits}, f, ensure_ascii=False, indent=2)
         return {
-            "ui": {"images": saved, "kdx_summary": [_text(data, notes)]},
+            "ui": {"images": saved, "kdx_summary": [_text(data, notes, format)]},
             "result": (json.dumps(data, ensure_ascii=False, indent=2), text or ""),
         }
 
@@ -338,7 +341,7 @@ def _metadata_disabled() -> bool:
         return False
 
 
-def _text(data: dict, notes: list[str]) -> str:
+def _text(data: dict, notes: list[str], fmt: str) -> str:
     """The info box: what went into the file, and what is missing."""
     hashed = data.get("details") or {}
     lines = [f"⚠ {n}" for n in notes]
@@ -350,6 +353,8 @@ def _text(data: dict, notes: list[str]) -> str:
                 + (f" · {hashed[k]['civitai_hash']}" if k in hashed else "")
             )
     lines.append(" · ".join(f"{k} {data[k]}" for k in ("sampler", "scheduler", "steps", "cfg", "seed") if k in data))
+    lines.append(f"{data['bits']} bits per colour" + (
+        ": the image has no more, so 16 bits were not used" if fmt == "PNG 16-bit" and data["bits"] == 8 else ""))
     lines += data["images"]
     return "\n".join(x for x in lines if x)
 

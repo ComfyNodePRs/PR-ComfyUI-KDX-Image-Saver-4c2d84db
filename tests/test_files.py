@@ -86,7 +86,7 @@ def picture(c=3, h=40, w=50):
 @pytest.mark.parametrize("channels,mode", [(1, "L"), (3, "RGB"), (4, "RGBA")])
 def test_png_8_bit_is_exact(channels, mode):
     img = picture(channels)
-    raw, notes = writer.encode(
+    raw, notes, _bits = writer.encode(
         img, "PNG 8-bit", parameters="žltý", graph={"prompt": {"1": 2}, "workflow": {"nodes": []}}
     )
     im = Image.open(io.BytesIO(raw))
@@ -99,7 +99,7 @@ def test_png_8_bit_is_exact(channels, mode):
 def test_png_16_bit_keeps_finer_shades():
     rng = np.random.default_rng(1).random((33, 21, 3), np.float32)
     for img in (rng, picture()):
-        raw, _ = writer.encode(img, "PNG 16-bit")
+        raw, _, _ = writer.encode(img, "PNG 16-bit")
         assert raw[24:26] == b"\x10\x02"  # 16 bits, RGB
         want = np.rint(img * 65535).astype(int)
         assert np.abs(decode16(raw) - want).max() <= 1
@@ -139,16 +139,16 @@ def test_broken_values_do_not_stop_the_save():
 
 def test_webp_and_jpeg():
     graph = {"prompt": {"1": {"class_type": "ž"}}, "workflow": {"nodes": []}, "extra": 1}
-    raw, _ = writer.encode(picture(4), "WebP lossless", parameters="žltý", graph=graph)
+    raw, _, _ = writer.encode(picture(4), "WebP lossless", parameters="žltý", graph=graph)
     im = Image.open(io.BytesIO(raw))
     exif = im.getexif()
     assert im.mode == "RGBA" and exif[0x0110] == "prompt:" + json.dumps(graph["prompt"])
     assert exif[0x010F] == 'workflow:{"nodes": []}' and exif[0x010E] == "extra:1"
     assert exif.get_ifd(0x8769)[0x9286] == b"UNICODE\0" + "žltý".encode("utf-16-be")
-    raw, notes = writer.encode(picture(4), "JPEG", parameters="p", graph=graph)
+    raw, notes, _bits = writer.encode(picture(4), "JPEG", parameters="p", graph=graph)
     im = Image.open(io.BytesIO(raw))
     assert im.mode == "RGB" and im.getexif().get_ifd(0x8769)[0x9286].endswith(b"\0p") and len(notes) == 2
-    raw, notes = writer.encode(picture(), "JPEG", parameters="x" * 40000)
+    raw, notes, _bits = writer.encode(picture(), "JPEG", parameters="x" * 40000)
     assert notes == ["the prompt is too long for JPEG: saved without it"] and Image.open(io.BytesIO(raw)).size == (
         50,
         40,
@@ -285,3 +285,20 @@ def test_output_can_drive_a_kdx_loader(comfy):
     """The keys are the ones KDX Loaders read (model_1, clip_1)."""
     data, _, _ = run()
     assert {"model_1", "lora_1"} <= set(data)
+
+
+def test_16_bits_only_when_the_image_has_them():
+    steps = np.arange(256, dtype=np.uint8).repeat(3).reshape(16, 16, 3)
+    loaded = steps.astype(np.float32) / 255  # what Load Image gives
+    for source in (loaded, loaded.astype(np.float64), steps[..., 0].astype(np.float32) / 255):
+        raw, _, bits = writer.encode(source, "PNG 16-bit")
+        assert bits == 8 and raw[24] == 8
+        assert np.array_equal(np.asarray(Image.open(io.BytesIO(raw))).reshape(16, 16, -1)[..., 0], steps[..., 0])
+    assert np.array_equal(np.asarray(Image.open(io.BytesIO(writer.encode(loaded, "PNG 8-bit")[0]))), steps)
+    finer = loaded.copy()
+    finer[3, 3, 0] += 0.3 / 255  # one finer shade is enough
+    for source in (finer, np.random.default_rng(1).random((8, 8, 3)).astype(np.float16)):
+        raw, _, bits = writer.encode(source, "PNG 16-bit")
+        assert bits == 16 and raw[24] == 16
+    assert writer.encode(finer, "PNG 8-bit")[2] == 8  # the setting is the upper limit
+    assert writer.encode(np.full((2, 2, 3), np.nan), "PNG 16-bit")[2] == 8
