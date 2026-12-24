@@ -1,0 +1,20 @@
+[project]
+name = "comfyui-kdx-image-saver"
+version = "0.1.0"
+description = "Save images with metadata that Civitai reads (prompt, sampler, seed, model and LoRA hashes) and keep the ComfyUI workflow in the same file; PNG 8/16-bit, WebP, JPEG"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/korodexios/ComfyUI-KDX-Image-Saver"
+
+[tool.comfy]
+PublisherId = "korodexios"
+DisplayName = "KDX Image Saver"
+Icon = ""
+
+# Local dev tools. Not part of the ComfyUI install (numpy, Pillow come with ComfyUI).
+[dependency-groups]
+dev = ["numpy", "Pillow>=10", "pytest>=8", "ruff>=0.6"]
