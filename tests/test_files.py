@@ -302,3 +302,12 @@ def test_16_bits_only_when_the_image_has_them():
         assert bits == 16 and raw[24] == 16
     assert writer.encode(finer, "PNG 8-bit")[2] == 8  # the setting is the upper limit
     assert writer.encode(np.full((2, 2, 3), np.nan), "PNG 16-bit")[2] == 8
+
+
+@pytest.mark.parametrize("fmt", writer.FORMATS)
+def test_image_stored_by_channels(fmt):
+    """The memory layout of an image straight from a VAE (found with a real model)."""
+    planes = np.random.default_rng(3).random((3, 8, 12)).astype(np.float32)
+    image = np.moveaxis(planes, 0, -1)
+    assert not image.flags["C_CONTIGUOUS"]
+    assert writer.encode(image, fmt)[0] == writer.encode(image.copy(order="C"), fmt)[0]

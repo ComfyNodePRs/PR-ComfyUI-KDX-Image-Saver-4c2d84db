@@ -16,7 +16,8 @@ _JPEG_EXIF_MAX = 65000
 
 
 def _clean(image) -> np.ndarray:
-    a = np.nan_to_num(np.asarray(image, dtype=np.float32), nan=0.0, posinf=1.0, neginf=0.0)
+    # a decoded image lies in memory by channels: put it in order, the PNG writer needs the bytes in rows
+    a = np.nan_to_num(np.asarray(image, dtype=np.float32, order="C"), nan=0.0, posinf=1.0, neginf=0.0)
     return np.clip(a[..., None] if a.ndim == 2 else a, 0, 1)
 
 
